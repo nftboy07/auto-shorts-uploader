@@ -1,6 +1,8 @@
 # Automated Instagram → YouTube Shorts Agent
 
-An autonomous Python coding agent system designed to run 24/7 on an Ubuntu VPS, monitor Instagram accounts, download vertical reels, filter them (based on length, aspect ratio, resolution, and hashes), generate optimized YouTube metadata using the Gemini API, and upload them to YouTube Shorts. The agent is controlled and managed through a Telegram Bot Command Center.
+An autonomous Python system designed to run 24/7, monitor Instagram accounts (source: @aflah_muh_md), download vertical reels, filter them (based on length, aspect ratio, resolution, and hashes), generate optimized YouTube metadata using the Gemini API, and upload them to YouTube Shorts (destination: the jackcrypto85 account, channel Viralclips).
+
+**Default run mode is scheduler-only**: Instagram scanning plus the hourly upload job, with Muse/chat as the control plane. Telegram is optional and **off by default** — set `ENABLE_TELEGRAM_BOT=1` (plus a bot token and provisioned admin IDs) only if you want the Telegram Bot Command Center back.
 
 ---
 
@@ -49,10 +51,17 @@ project/
 Create a `.env` file in the root folder with the following properties:
 
 ```env
-TELEGRAM_BOT_TOKEN=your_telegram_bot_token
-INSTAGRAM_USERNAME=your_instagram_username
-INSTAGRAM_PASSWORD=your_instagram_password
+# Instagram source is fed via Muse's connected Instagram account (@aflah_muh_md);
+# no Instagram login/cookies are required. Legacy watcher credentials are optional:
+# INSTAGRAM_USERNAME=your_instagram_username
+# INSTAGRAM_PASSWORD=your_instagram_password
 GEMINI_API_KEY=your_gemini_api_key
+# Optional, only if you want the Telegram bot (off by default):
+# ENABLE_TELEGRAM_BOT=1
+# TELEGRAM_BOT_TOKEN=your_telegram_bot_token
+# TELEGRAM_ADMIN_IDS=123456789
+# Optional legacy yt-dlp/instaloader watcher (off unless cookies present):
+# ENABLE_INSTAGRAM_WATCHER=1
 ```
 
 ### 2. YouTube OAuth Secrets
@@ -107,13 +116,15 @@ To automatically deploy code modifications to your VPS upon pushing to the `main
    - `VPS_SSH_USER`: The SSH user (e.g. `root` or `ubuntu`).
    - `VPS_SSH_KEY`: The private SSH Key used to log into the VPS (e.g. the content of `id_rsa` or similar).
    - `VPS_SSH_PORT`: The SSH port (defaults to `22` if not specified).
+   - `TELEGRAM_ADMIN_IDS`: Comma-separated numeric Telegram user IDs allowed to control the bot (written to `.env` on deploy). Without this (or `telegram.allowed_admins` in `config/settings.yaml`) the bot rejects everyone.
+   - `XRAY_CONFIG_JSON`: Full contents of `config/xray_config.json` (proxy credentials — never commit this file; see `config/xray_config.example.json`). If unset, deploy restores the xray config already on the VPS.
 3. The repository contains a workflow file at `.github/workflows/deploy.yml` which triggers on push and automates the pull-rebuild-restart cycle on the host VPS.
 
 ---
 
-## Telegram Bot Command Reference
+## Telegram Bot Command Reference (optional, off by default)
 
-Start a conversation with your bot on Telegram and run `/start`. If the `allowed_admins` field in `config/settings.yaml` is empty, **your user ID will automatically register as the administrator**.
+The Telegram bot only starts when `ENABLE_TELEGRAM_BOT=1` (or `true`/`yes`) is set; otherwise the agent runs scheduler-only and Muse/chat is the control plane. If you do enable it, before first use provision your numeric Telegram user ID as an admin: set `telegram.allowed_admins` in `config/settings.yaml`, or set the `TELEGRAM_ADMIN_IDS` environment variable (comma-separated; on the VPS this comes from the `TELEGRAM_ADMIN_IDS` Actions secret). There is **no auto-registration**: if no admin is configured, the bot rejects every caller. Then start a conversation with your bot on Telegram and run `/start`.
 
 ### Bot Commands
 - `/start`, `/help`, `/list` - Greet user & show commands
@@ -136,5 +147,5 @@ Start a conversation with your bot on Telegram and run `/start`. If the `allowed
 - `/update` - Performs a `git pull`, updates requirements, and restarts the process
 
 ### Admin-Only Commands
-- `/shell <command>` - Executes a shell terminal command on the server (VPS)
+- `/shell <command>` - Executes a shell terminal command on the server (VPS). Disabled by default; only runs if `ENABLE_SHELL_COMMAND=1` is set on the server
 - `/system_info` - Detailed host system operating specifications

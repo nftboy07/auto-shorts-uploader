@@ -10,15 +10,23 @@ from apscheduler.triggers.date import DateTrigger
 
 from utils import app_logger, error_logger
 from config import load_settings
+from config.secrets import instagram_watcher_enabled
 from database import get_upload_queue, get_active_accounts, log_action, get_active_proxies
-from instagram import InstagramWatcher
 from youtube.uploader import upload_short
 
 # Global scheduler instance
 scheduler = AsyncIOScheduler()
 
 async def scan_instagram_job():
-    """Job to scan Instagram for new reels."""
+    """Job to scan Instagram for new reels (legacy watcher, optional).
+
+    Default source feed is Muse's connected Instagram account, so this
+    skips cleanly when the watcher is not enabled / no cookies are present.
+    """
+    if not instagram_watcher_enabled():
+        app_logger.info("Instagram watcher disabled (no cookies / ENABLE_INSTAGRAM_WATCHER not set); "
+                        "source is fed via Muse's connected Instagram account. Skipping scan.")
+        return
     settings = load_settings()
     if settings.get("scheduler", {}).get("paused", False):
         app_logger.info("Scheduler is paused. Skipping Instagram scan.")
@@ -46,6 +54,8 @@ async def scan_instagram_job():
         os.environ.pop("HTTP_PROXY", None)
         os.environ.pop("HTTPS_PROXY", None)
 
+    # Lazy import: scheduler-only mode must not require yt-dlp/instaloader.
+    from instagram import InstagramWatcher
     watcher = InstagramWatcher()
     
     # Run the watcher check in a separate thread to prevent blocking the async loop

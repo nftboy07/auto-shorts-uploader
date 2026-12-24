@@ -1,6 +1,6 @@
 # Instagram Watcher Settings
 instagram:
-  accounts: []
+  accounts: ["aflah_muh_md"]  # Source account(s) seeded into the DB on startup
   check_interval_seconds: 900
   download_dir: "downloads"
   min_duration: 20
