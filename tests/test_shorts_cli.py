@@ -88,6 +88,25 @@ class TestShortsCLI(unittest.TestCase):
             use_ai=False,
         )
 
+    def test_main_all_flag_passes_none_limit(self):
+        with (
+            patch("shorts._find_cookies_path", return_value=None),
+            patch(
+                "shorts.fetch_reels_for_username",
+                return_value=[("ABC123", "https://www.instagram.com/reel/ABC123/")],
+            ) as mock_fetch,
+            patch("shorts.download_and_prepare", return_value=None),
+        ):
+            code = shorts.main(["@someuser", "--all", "--download-only"])
+
+        self.assertEqual(code, 0)
+        mock_fetch.assert_called_once_with(
+            username="someuser",
+            limit=None,
+            cookies_path=None,
+            proxy=None,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

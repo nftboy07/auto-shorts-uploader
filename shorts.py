@@ -66,7 +66,7 @@ def parse_target(target: str) -> Tuple[str, str]:
     return ("username", cleaned.lstrip("@").strip("/"))
 
 
-def _fetch_reels_instaloader(username: str, limit: int) -> List[Tuple[str, str]]:
+def _fetch_reels_instaloader(username: str, limit: Optional[int]) -> List[Tuple[str, str]]:
     """Fallback public profile scraper using instaloader (no cookies required)."""
     try:
         import instaloader
@@ -90,7 +90,7 @@ def _fetch_reels_instaloader(username: str, limit: int) -> List[Tuple[str, str]]
             if getattr(post, "is_video", False):
                 code = post.shortcode
                 results.append((code, f"https://www.instagram.com/reel/{code}/"))
-                if len(results) >= limit:
+                if limit is not None and len(results) >= limit:
                     break
     except Exception as e:
         app_logger.warning(f"Instaloader fallback failed for @{username}: {e}")
@@ -99,24 +99,28 @@ def _fetch_reels_instaloader(username: str, limit: int) -> List[Tuple[str, str]]
 
 def fetch_reels_for_username(
     username: str,
-    limit: int = 5,
+    limit: Optional[int] = 5,
     cookies_path: Optional[str] = None,
     proxy: Optional[str] = None,
 ) -> List[Tuple[str, str]]:
     """
     Fetch up to `limit` recent reel (shortcode, url) pairs for an Instagram username.
+    If `limit` is None, fetches all available reels.
     Uses Instagram private API when cookies are available, falling back to instaloader.
     """
     effective_cookies = cookies_path or _find_cookies_path()
+    api_limit = limit if limit is not None else 10000
 
     if effective_cookies:
         user_id = _get_user_id(username, effective_cookies, proxy)
         if user_id:
-            pairs = _get_reels_from_api(user_id, username, effective_cookies, limit, proxy)
+            pairs = _get_reels_from_api(user_id, username, effective_cookies, api_limit, proxy)
             if not pairs:
-                pairs = _get_reels_fallback_feed(user_id, username, effective_cookies, limit, proxy)
+                pairs = _get_reels_fallback_feed(
+                    user_id, username, effective_cookies, min(api_limit, 50), proxy
+                )
             if pairs:
-                return pairs[:limit]
+                return pairs[:limit] if limit is not None else pairs
 
     return _fetch_reels_instaloader(username, limit)
 
@@ -241,7 +245,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit",
         type=int,
         default=5,
-        help="Max number of recent Reels to download when target is a username (default: 5).",
+        help="Max number of recent Reels to download when target is a username (default: 5; 0 = all).",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Download all available Reels from the account (same as --limit 0).",
     )
     parser.add_argument(
         "--privacy",
@@ -309,10 +318,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         reel_pairs = [(value, f"https://www.instagram.com/reel/{value}/")]
         print(f"Fetching Reel: {reel_pairs[0][1]}")
     else:
-        print(f"Fetching up to {args.limit} recent Reels from @{value}...")
+        limit: Optional[int] = None if (args.all or args.limit <= 0) else args.limit
+        if limit is None:
+            print(f"Fetching all available Reels from @{value}...")
+        else:
+            print(f"Fetching up to {limit} recent Reels from @{value}...")
         reel_pairs = fetch_reels_for_username(
             username=value,
-            limit=args.limit,
+            limit=limit,
             cookies_path=cookies_path,
             proxy=args.proxy,
         )

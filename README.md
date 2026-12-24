@@ -22,6 +22,7 @@ python3 shorts.py @username --limit 5
 ```
 
 Useful options:
+- `python3 shorts.py @username --all` — download **all** available Reels from the account (or `--limit 0`)
 - `python3 shorts.py @username --dry-run` — download & preview generated titles/tags without uploading
 - `python3 shorts.py @username --download-only` — only download (and trim to ≤60s) into `downloads/`
 - `python3 shorts.py @username --privacy unlisted` — upload as `public`, `unlisted`, or `private`
