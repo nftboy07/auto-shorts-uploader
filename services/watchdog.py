@@ -16,13 +16,25 @@ MEMORY_LIMIT_MB = 500.0  # Max memory usage before self-restart to prevent leak
 CHECK_INTERVAL_SECONDS = 60
 
 def send_telegram_alert(message: str) -> None:
-    """Sends a direct emergency alert to all registered Telegram admins."""
-    token = secrets.TELEGRAM_BOT_TOKEN
+    """Sends a direct emergency alert to all registered Telegram admins.
+
+    Clean no-op when Telegram is disabled (the default) or when no token /
+    no admins are configured.
+    """
+    if not secrets.telegram_bot_enabled():
+        return
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "") or secrets.TELEGRAM_BOT_TOKEN
     if not token:
         return
-        
+
     settings = load_settings()
-    admins = settings.get("telegram", {}).get("allowed_admins", [])
+    admins = list((settings.get("telegram", {}) or {}).get("allowed_admins", []) or [])
+    for part in os.getenv("TELEGRAM_ADMIN_IDS", "").split(","):
+        part = part.strip()
+        if part:
+            admins.append(part)
+    if not admins:
+        return
     
     for admin_id in admins:
         url = f"https://api.telegram.org/bot{token}/sendMessage"
