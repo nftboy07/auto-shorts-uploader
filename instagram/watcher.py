@@ -318,24 +318,32 @@ def _get_reels_fallback_feed(user_id: str, username: str, cookies_path: str,
 # yt-dlp download + DB save
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _ydl_opts(cookies_path: Optional[str], proxy: Optional[str]) -> dict:
+def _ydl_opts(cookies_path: Optional[str], proxy: Optional[str],
+              out_dir: Optional[Path] = None) -> dict:
     opts = {
         "quiet": True,
+        "noprogress": True,
         "no_warnings": True,
         "ignoreerrors": True,
         "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/mp4/best",
         "merge_output_format": "mp4",
-        "outtmpl": str(DOWNLOADS_DIR / "%(id)s.%(ext)s"),
+        "outtmpl": str((out_dir or DOWNLOADS_DIR) / "%(id)s.%(ext)s"),
         "retries": 5,
         "fragment_retries": 5,
-        "http_headers": {
-            "User-Agent": IG_USER_AGENT,
-        },
+        # No custom User-Agent: the Instagram app UA makes yt-dlp's
+        # extractor get an empty media response; yt-dlp's default works.
     }
     if cookies_path:
         opts["cookiefile"] = cookies_path
-    if proxy:
-        opts["proxy"] = proxy
+    # Muse VM egress: honor the proxy env and the system CA bundle.
+    # yt-dlp defaults to certifi, which rejects the egress proxy CA with
+    # CERTIFICATE_VERIFY_FAILED; no-certifi makes it use system certs
+    # (SSL_CERT_FILE). On a normal box neither env var is set.
+    effective_proxy = proxy or os.getenv("https_proxy") or os.getenv("HTTPS_PROXY")
+    if effective_proxy:
+        opts["proxy"] = effective_proxy
+    if os.getenv("SSL_CERT_FILE"):
+        opts["compat_opts"] = ["no-certifi"]
     return opts
 
 

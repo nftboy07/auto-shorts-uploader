@@ -132,11 +132,12 @@ class TestShortsCLI(unittest.TestCase):
             limit=None,
             cookies_path=None,
             proxy=None,
+            attest_rights=False,
         )
 
 
 class TestInstagramCliRoute(unittest.TestCase):
-    def test_own_account_downloadable_only_counts_toward_limit(self):
+    def test_own_account_licensed_reel_kept_for_ytdlp_fallback(self):
         def fake_cli(args):
             if args[0] == "accounts":
                 return {"accounts": [{"username": "aflah_muh_md", "user_fbid": "111"}]}
@@ -157,7 +158,9 @@ class TestInstagramCliRoute(unittest.TestCase):
                 "aflah_muh_md", limit=1, cookies_path=None, cookies_resolved=True
             )
         self.assertEqual(len(items), 1)
-        self.assertEqual(items[0]["shortcode"], "GOOD1")
+        # Licensed reel has no video_url; kept so yt-dlp can fetch it.
+        self.assertEqual(items[0]["shortcode"], "LICENSED")
+        self.assertIsNone(items[0]["video_url"])
         self.assertEqual(items[0]["source"], "instagram-cli")
 
     def test_other_account_does_not_use_connector_route(self):
@@ -174,6 +177,55 @@ class TestInstagramCliRoute(unittest.TestCase):
                 "someoneelse", limit=1, cookies_path=None, cookies_resolved=True
             )
         self.assertEqual(items, [])
+
+    def test_pagination_follows_cursor_without_duplicates(self):
+        pages = [
+            {"posts": [{"post_id": "1", "username": "aflah_muh_md",
+                        "url": "https://www.instagram.com/reel/AAA/",
+                        "video_url": "https://example.invalid/1.mp4"}],
+             "has_next_page": True, "next_cursor": "cursor-1"},
+            {"posts": [{"post_id": "1", "username": "aflah_muh_md",
+                        "url": "https://www.instagram.com/reel/AAA/",
+                        "video_url": "https://example.invalid/1.mp4"},
+                       {"post_id": "2", "username": "aflah_muh_md",
+                        "url": "https://www.instagram.com/reel/BBB/",
+                        "video_url": "https://example.invalid/2.mp4"}],
+             "has_next_page": False, "next_cursor": None},
+        ]
+        calls = []
+
+        def fake_cli(args):
+            if args[0] == "accounts":
+                return {"accounts": [{"username": "aflah_muh_md", "user_fbid": "111"}]}
+            calls.append(args)
+            return pages[len(calls) - 1]
+
+        with patch("shorts._run_instagram_cli", side_effect=fake_cli):
+            items = shorts.fetch_reel_items_for_username(
+                "aflah_muh_md", limit=None, cookies_path=None, cookies_resolved=True
+            )
+        self.assertEqual([i["shortcode"] for i in items], ["AAA", "BBB"])
+        self.assertIn("--after", calls[1])
+
+    def test_attest_rights_reads_non_linked_account_by_username(self):
+        seen = []
+
+        def fake_cli(args):
+            if args[0] == "accounts":
+                return {"accounts": [{"username": "aflah_muh_md", "user_fbid": "111"}]}
+            seen.append(args)
+            return {"posts": [{"post_id": "9", "username": "myotheracct",
+                               "url": "https://www.instagram.com/reel/CCC/",
+                               "video_url": "https://example.invalid/9.mp4"}],
+                    "has_next_page": False}
+
+        with patch("shorts._run_instagram_cli", side_effect=fake_cli):
+            items = shorts.fetch_reel_items_for_username(
+                "myotheracct", limit=1, cookies_path=None,
+                cookies_resolved=True, attest_rights=True,
+            )
+        self.assertEqual(len(items), 1)
+        self.assertIn("--username", seen[0])
 
     def test_direct_download_dry_run_does_not_record(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -223,6 +275,24 @@ class TestUploaderProxy(unittest.TestCase):
         self.assertEqual(kwargs["proxy_info"].proxy_host, "proxy.example")
         self.assertEqual(kwargs["proxy_info"].proxy_port, 3128)
         mock_auth.assert_called_once()
+
+
+class TestSchedulerAndYdlOpts(unittest.TestCase):
+    def test_scheduler_timezone_normalizes_calcutta(self):
+        from scheduler.jobs import _scheduler_timezone
+
+        with patch.dict(os.environ, {"TZ": "Asia/Calcutta"}):
+            self.assertEqual(str(_scheduler_timezone()), "Asia/Kolkata")
+
+    def test_ydl_opts_honor_proxy_and_ca_env(self):
+        from instagram.watcher import _ydl_opts
+
+        env = {"https_proxy": "http://proxy.example:3128",
+               "SSL_CERT_FILE": "/tmp/ca-bundle.pem"}
+        with patch.dict(os.environ, env, clear=False):
+            opts = _ydl_opts(None, None)
+        self.assertEqual(opts["proxy"], "http://proxy.example:3128")
+        self.assertEqual(opts["compat_opts"], ["no-certifi"])
 
 
 if __name__ == "__main__":

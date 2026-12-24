@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List
 
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.date import DateTrigger
 
@@ -14,8 +16,20 @@ from config.secrets import instagram_watcher_enabled
 from database import get_upload_queue, get_active_accounts, log_action, get_active_proxies
 from youtube.uploader import upload_short
 
+def _scheduler_timezone():
+    # TZ may be a legacy alias (Asia/Calcutta) that tzlocal/APScheduler
+    # rejects; normalize it and never crash startup over timezone lookup.
+    name = os.getenv("TZ", "Asia/Kolkata")
+    if name == "Asia/Calcutta":
+        name = "Asia/Kolkata"
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("Asia/Kolkata")
+
+
 # Global scheduler instance
-scheduler = AsyncIOScheduler()
+scheduler = AsyncIOScheduler(timezone=_scheduler_timezone())
 
 async def scan_instagram_job():
     """Job to scan Instagram for new reels (legacy watcher, optional).

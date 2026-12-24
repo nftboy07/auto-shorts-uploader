@@ -144,51 +144,68 @@ def _reel_item_from_post(post: Dict[str, Any], username: str) -> Optional[Dict[s
 
 
 def _fetch_reel_items_via_instagram_cli(
-    username: str, limit: Optional[int]
+    username: str, limit: Optional[int], attest_rights: bool = False
 ) -> List[Dict[str, Any]]:
-    """Downloadable reel items for the user's own linked account.
+    """Reel items via connected Instagram, paginated.
 
-    Reels with no direct video_url (e.g. licensed-music reels) cannot be
-    downloaded on this route; they are skipped with a loud warning and do
-    not count against `limit`.
+    Own linked account: always allowed, no cookies. A non-linked username
+    is only read when attest_rights is set (user attests they own the
+    account, have permission, or the content is licensed/royalty-free).
+    Reels with no direct video_url (e.g. licensed music) are kept; the
+    downloader falls back to yt-dlp for those.
     """
-    account = _own_instagram_account(username)
+    own = _own_instagram_account(username)
+    account = own or (_own_instagram_account() if attest_rights else None)
     if not account:
         return []
     account_id = account.get("user_fbid") or account.get("user_id") or account.get("id")
     if not account_id:
         return []
-    # Over-fetch so undownloadable reels don't eat the limit.
-    fetch_limit = 100 if limit is None else min(max(limit * 5, limit), 50)
-    data = _run_instagram_cli(
-        [
+
+    items: List[Dict[str, Any]] = []
+    seen_ids = set()
+    cursor: Optional[str] = None
+    seen_cursors = set()
+    page_size = 50 if limit is None else min(max(limit, 10), 50)
+    while limit is None or len(items) < limit:
+        args = [
             "posts",
             "--account-id", str(account_id),
-            "--limit", str(fetch_limit),
+            "--limit", str(page_size),
             "--post-types", "REEL",
         ]
-    )
-    if not data:
-        return []
-    items: List[Dict[str, Any]] = []
-    for post in data.get("posts") or []:
-        item = _reel_item_from_post(post, username)
-        if not item:
-            continue
-        if not item["video_url"]:
-            print(
-                f"  [skip] {item['url']} has no downloadable video_url via "
-                "connected Instagram (licensed music?); needs the cookies path."
-            )
-            continue
-        items.append(item)
-        if limit is not None and len(items) >= limit:
+        if not own:
+            args += ["--username", username.lstrip("@")]
+        if cursor:
+            args += ["--after", cursor]
+        data = _run_instagram_cli(args)
+        if not data:
             break
+        posts = data.get("posts") or []
+        new_on_page = 0
+        for post in posts:
+            item = _reel_item_from_post(post, username)
+            if not item or item["post_id"] in seen_ids:
+                continue
+            seen_ids.add(item["post_id"])
+            items.append(item)
+            new_on_page += 1
+            if limit is not None and len(items) >= limit:
+                break
+        cursor = data.get("next_cursor")
+        if (
+            not data.get("has_next_page")
+            or not cursor
+            or cursor in seen_cursors
+            or new_on_page == 0
+        ):
+            break
+        seen_cursors.add(cursor)
     if items:
         app_logger.info(
-            f"instagram-cli returned {len(items)} downloadable reel(s) for @{username}"
+            f"instagram-cli returned {len(items)} reel(s) for @{username}"
         )
-    return items
+    return items[:limit] if limit is not None else items
 
 
 def _fetch_reel_item_by_url_via_instagram_cli(reel_url: str) -> Optional[Dict[str, Any]]:
@@ -247,16 +264,18 @@ def fetch_reel_items_for_username(
     cookies_path: Optional[str] = None,
     proxy: Optional[str] = None,
     cookies_resolved: bool = False,
+    attest_rights: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Fetch up to `limit` recent downloadable reel items for a username.
     If `limit` is None, fetches all available reels.
 
-    Order: (1) Muse connected Instagram, own linked account only, no
-    cookies needed; (2) Instagram private API when cookies are available;
+    Order: (1) Muse connected Instagram (own linked account, or a
+    non-linked account with attest_rights), no cookies needed;
+    (2) Instagram private API when cookies are available;
     (3) instaloader anonymous fallback.
     """
-    items = _fetch_reel_items_via_instagram_cli(username, limit)
+    items = _fetch_reel_items_via_instagram_cli(username, limit, attest_rights)
     if items:
         return items
 
@@ -342,6 +361,7 @@ def download_and_prepare(
     creator_hint: Optional[str] = None,
     caption_hint: Optional[str] = None,
     record: bool = True,
+    out_dir: Optional[Path] = None,
 ) -> Optional[Dict[str, object]]:
     """
     Download a single Reel, trim to <= 60s if needed, and deduplicate.
@@ -353,20 +373,23 @@ def download_and_prepare(
         print(f"  [skip] {shortcode} already processed previously.")
         return None
 
-    DOWNLOADS_DIR.mkdir(exist_ok=True)
+    out_path = Path(out_dir) if out_dir else DOWNLOADS_DIR
+    out_path.mkdir(parents=True, exist_ok=True)
 
+    info: Optional[Dict[str, Any]] = None
     if direct_url:
-        dest = DOWNLOADS_DIR / f"{vid_key}.mp4"
-        if not _download_direct(direct_url, dest, proxy):
-            return None
-        info: Dict[str, Any] = {
-            "id": vid_key,
-            "ext": "mp4",
-            "uploader": creator_hint,
-            "description": caption_hint,
-        }
-    else:
-        opts = _ydl_opts(cookies_path, proxy)
+        dest = out_path / f"{vid_key}.mp4"
+        if _download_direct(direct_url, dest, proxy):
+            info = {
+                "id": vid_key,
+                "ext": "mp4",
+                "uploader": creator_hint,
+                "description": caption_hint,
+            }
+        else:
+            print("  [warn] Falling back to yt-dlp for this Reel.")
+    if info is None:
+        opts = _ydl_opts(cookies_path, proxy, out_dir=out_path)
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(reel_url, download=True)
@@ -376,14 +399,20 @@ def download_and_prepare(
         if not info:
             print(f"  [warn] Could not fetch info for {reel_url}")
             return None
+        # Prefer connector hints over yt-dlp's sparse metadata
+        # (yt-dlp returns display name, connector returns the handle).
+        if creator_hint:
+            info["uploader"] = creator_hint
+        if caption_hint and not info.get("description"):
+            info["description"] = caption_hint
 
     vid_id = info.get("id") or shortcode
     ext = info.get("ext", "mp4")
-    local_path = str(DOWNLOADS_DIR / f"{vid_id}.{ext}")
+    local_path = str(out_path / f"{vid_id}.{ext}")
 
     if not os.path.exists(local_path):
         candidates = [
-            c for c in DOWNLOADS_DIR.glob(f"{vid_id}.*")
+            c for c in out_path.glob(f"{vid_id}.*")
             if c.suffix in (".mp4", ".mkv", ".webm", ".mov")
         ]
         if candidates:
@@ -403,7 +432,7 @@ def download_and_prepare(
 
     duration = float(metadata["duration"])
     if duration > 60.0:
-        trimmed_path = str(DOWNLOADS_DIR / f"{vid_id}_trimmed.mp4")
+        trimmed_path = str(out_path / f"{vid_id}_trimmed.mp4")
         print(f"  [trim] {vid_id} is {duration:.1f}s (>60s), trimming to 60s...")
         if trim_video(local_path, trimmed_path, 60.0):
             try:
@@ -520,6 +549,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Re-download/process even if the Reel is already in the local database.",
     )
+    parser.add_argument(
+        "--attest-rights",
+        action="store_true",
+        help="Attest you own the target account, have permission, or the "
+             "content is licensed/royalty-free. Required to read a "
+             "non-linked account via connected Instagram.",
+    )
+    parser.add_argument(
+        "--out-dir",
+        default=None,
+        help="Download directory (default: downloads/).",
+    )
     return parser
 
 
@@ -572,14 +613,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             limit=limit,
             cookies_path=cookies_path,
             proxy=args.proxy,
+            attest_rights=args.attest_rights,
         )
         if not reel_items:
             print(
                 f"Could not find any downloadable Reels for @{value}.\n"
                 "Own linked accounts are read via connected Instagram (no cookies). "
-                "For other accounts, or reels with no direct video_url, export "
-                "Instagram cookies to config/instagram_cookies.txt (or pass --cookies); "
-                "anonymous instaloader access is blocked by Instagram.",
+                "For an account you own or have permission for, pass --attest-rights. "
+                "Otherwise export Instagram cookies to config/instagram_cookies.txt "
+                "(or pass --cookies); anonymous instaloader access is blocked.",
                 file=sys.stderr,
             )
             return 1
@@ -602,6 +644,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             creator_hint=reel.get("creator") or None,
             caption_hint=reel.get("caption") or None,
             record=not args.dry_run,
+            out_dir=Path(args.out_dir) if args.out_dir else None,
         )
         if not item:
             continue
