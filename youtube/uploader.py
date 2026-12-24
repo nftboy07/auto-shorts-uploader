@@ -3,8 +3,11 @@ import pickle
 import random
 from pathlib import Path
 from typing import Optional, List, Any
+from urllib.parse import unquote, urlparse
 
 import google.oauth2.credentials
+import google_auth_httplib2
+import httplib2
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
@@ -20,6 +23,33 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Scope required for uploading videos to YouTube
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
+
+def _authorized_http(creds):
+    """Authorized HTTP honoring https_proxy / SSL_CERT_FILE when set.
+
+    On the Muse VM, egress goes through an HTTP proxy with its own CA
+    bundle; plain httplib2 ignores both and fails with
+    SSL: WRONG_VERSION_NUMBER / CERTIFICATE_VERIFY_FAILED. On a normal
+    box (Windows/VPS) neither env var is set and behavior is unchanged.
+    """
+    proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY")
+    ca_certs = os.getenv("SSL_CERT_FILE") or None
+    if not proxy and not ca_certs:
+        return google_auth_httplib2.AuthorizedHttp(creds)
+    proxy_info = None
+    if proxy:
+        parsed = urlparse(proxy)
+        if parsed.hostname and parsed.port and httplib2.socks is not None:
+            proxy_info = httplib2.ProxyInfo(
+                httplib2.socks.PROXY_TYPE_HTTP,
+                parsed.hostname,
+                parsed.port,
+                proxy_rdns=True,
+                proxy_user=unquote(parsed.username) if parsed.username else None,
+                proxy_pass=unquote(parsed.password) if parsed.password else None,
+            )
+    http = httplib2.Http(proxy_info=proxy_info, timeout=60, ca_certs=ca_certs)
+    return google_auth_httplib2.AuthorizedHttp(creds, http=http)
 
 def get_youtube_service() -> Any:
     """Gets an authorized YouTube API service instance."""
@@ -63,7 +93,7 @@ def get_youtube_service() -> Any:
         with open(creds_path, "w") as f:
             f.write(creds.to_json())
             
-    return build("youtube", "v3", credentials=creds)
+    return build("youtube", "v3", http=_authorized_http(creds))
 
 def upload_short(
     video_id: str,

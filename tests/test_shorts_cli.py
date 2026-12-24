@@ -1,4 +1,7 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import shorts
@@ -44,8 +47,16 @@ class TestShortsCLI(unittest.TestCase):
             patch("shorts.get_youtube_service") as mock_yt,
             patch("shorts._find_cookies_path", return_value=None),
             patch(
-                "shorts.fetch_reels_for_username",
-                return_value=[("ABC123", "https://www.instagram.com/reel/ABC123/")],
+                "shorts.fetch_reel_items_for_username",
+                return_value=[{
+                    "shortcode": "ABC123",
+                    "url": "https://www.instagram.com/reel/ABC123/",
+                    "post_id": "ABC123",
+                    "video_url": "https://example.invalid/v.mp4",
+                    "creator": "someuser",
+                    "caption": "Cool reel!",
+                    "source": "instagram-cli",
+                }],
             ),
             patch("shorts.download_and_prepare", return_value=fake_item),
             patch("shorts.upload_short") as mock_upload,
@@ -68,8 +79,16 @@ class TestShortsCLI(unittest.TestCase):
             patch("shorts.get_youtube_service", return_value=object()),
             patch("shorts._find_cookies_path", return_value=None),
             patch(
-                "shorts.fetch_reels_for_username",
-                return_value=[("ABC123", "https://www.instagram.com/reel/ABC123/")],
+                "shorts.fetch_reel_items_for_username",
+                return_value=[{
+                    "shortcode": "ABC123",
+                    "url": "https://www.instagram.com/reel/ABC123/",
+                    "post_id": "ABC123",
+                    "video_url": "https://example.invalid/v.mp4",
+                    "creator": "someuser",
+                    "caption": "Cool reel!",
+                    "source": "instagram-cli",
+                }],
             ),
             patch("shorts.download_and_prepare", return_value=fake_item),
             patch("shorts.upload_short", return_value="YT_ID_999") as mock_upload,
@@ -92,8 +111,16 @@ class TestShortsCLI(unittest.TestCase):
         with (
             patch("shorts._find_cookies_path", return_value=None),
             patch(
-                "shorts.fetch_reels_for_username",
-                return_value=[("ABC123", "https://www.instagram.com/reel/ABC123/")],
+                "shorts.fetch_reel_items_for_username",
+                return_value=[{
+                    "shortcode": "ABC123",
+                    "url": "https://www.instagram.com/reel/ABC123/",
+                    "post_id": "ABC123",
+                    "video_url": None,
+                    "creator": "someuser",
+                    "caption": "",
+                    "source": "instaloader",
+                }],
             ) as mock_fetch,
             patch("shorts.download_and_prepare", return_value=None),
         ):
@@ -106,6 +133,96 @@ class TestShortsCLI(unittest.TestCase):
             cookies_path=None,
             proxy=None,
         )
+
+
+class TestInstagramCliRoute(unittest.TestCase):
+    def test_own_account_downloadable_only_counts_toward_limit(self):
+        def fake_cli(args):
+            if args[0] == "accounts":
+                return {"accounts": [{"username": "aflah_muh_md", "user_fbid": "111"}]}
+            if args[0] == "posts":
+                return {"posts": [
+                    {"post_id": "1", "username": "aflah_muh_md",
+                     "url": "https://www.instagram.com/reel/LICENSED/",
+                     "post_caption": "licensed"},  # no video_url
+                    {"post_id": "2", "username": "aflah_muh_md",
+                     "url": "https://www.instagram.com/reel/GOOD1/",
+                     "post_caption": "hi",
+                     "video_url": "https://example.invalid/2.mp4"},
+                ]}
+            return None
+
+        with patch("shorts._run_instagram_cli", side_effect=fake_cli):
+            items = shorts.fetch_reel_items_for_username(
+                "aflah_muh_md", limit=1, cookies_path=None, cookies_resolved=True
+            )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["shortcode"], "GOOD1")
+        self.assertEqual(items[0]["source"], "instagram-cli")
+
+    def test_other_account_does_not_use_connector_route(self):
+        def fake_cli(args):
+            if args[0] == "accounts":
+                return {"accounts": [{"username": "aflah_muh_md", "user_fbid": "111"}]}
+            raise AssertionError("posts must not be called for other accounts")
+
+        with (
+            patch("shorts._run_instagram_cli", side_effect=fake_cli),
+            patch("shorts._fetch_reels_instaloader", return_value=[]),
+        ):
+            items = shorts.fetch_reel_items_for_username(
+                "someoneelse", limit=1, cookies_path=None, cookies_resolved=True
+            )
+        self.assertEqual(items, [])
+
+    def test_direct_download_dry_run_does_not_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def fake_download(url, dest, proxy=None):
+                Path(dest).write_bytes(b"fake-mp4")
+                return True
+
+            with (
+                patch.object(shorts, "DOWNLOADS_DIR", Path(tmp)),
+                patch("shorts._download_direct", side_effect=fake_download),
+                patch("shorts.video_exists", return_value=False),
+                patch("shorts.get_video_metadata",
+                      return_value={"duration": 10.0, "width": 720, "height": 1280}),
+                patch("shorts.calculate_file_hash", return_value="abc"),
+                patch("shorts.add_video") as mock_add,
+            ):
+                item = shorts.download_and_prepare(
+                    shortcode="GOOD1",
+                    reel_url="https://www.instagram.com/reel/GOOD1/",
+                    direct_url="https://example.invalid/2.mp4",
+                    post_id="2",
+                    creator_hint="aflah_muh_md",
+                    caption_hint="hi",
+                    record=False,
+                )
+        self.assertIsNotNone(item)
+        self.assertEqual(item["video_id"], "2")
+        mock_add.assert_not_called()
+
+
+class TestUploaderProxy(unittest.TestCase):
+    def test_authorized_http_honors_proxy_and_ca_env(self):
+        from youtube import uploader
+
+        env = {
+            "https_proxy": "http://user:pass@proxy.example:3128",
+            "SSL_CERT_FILE": "/tmp/ca-bundle.pem",
+        }
+        with (
+            patch.dict(os.environ, env, clear=False),
+            patch.object(uploader.httplib2, "Http") as mock_http,
+            patch.object(uploader.google_auth_httplib2, "AuthorizedHttp") as mock_auth,
+        ):
+            uploader._authorized_http(object())
+        _, kwargs = mock_http.call_args
+        self.assertEqual(kwargs["ca_certs"], "/tmp/ca-bundle.pem")
+        self.assertEqual(kwargs["proxy_info"].proxy_host, "proxy.example")
+        self.assertEqual(kwargs["proxy_info"].proxy_port, 3128)
+        mock_auth.assert_called_once()
 
 
 if __name__ == "__main__":

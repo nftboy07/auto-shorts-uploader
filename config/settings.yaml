@@ -10,7 +10,7 @@ instagram:
 # YouTube Upload Settings
 youtube:
   category_id: "24"  # Entertainment
-  privacy_status: "public"
+  privacy_status: "unlisted"  # public only on explicit user approval
   min_uploads_per_day: 8
   max_uploads_per_day: 20
   randomize_uploads: true
