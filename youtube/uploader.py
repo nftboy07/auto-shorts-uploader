@@ -65,7 +65,14 @@ def get_youtube_service() -> Any:
             
     return build("youtube", "v3", credentials=creds)
 
-def upload_short(video_id: str, local_path: str, creator: str, original_caption: str) -> Optional[str]:
+def upload_short(
+    video_id: str,
+    local_path: str,
+    creator: str,
+    original_caption: str,
+    privacy_status: Optional[str] = None,
+    use_ai: bool = True,
+) -> Optional[str]:
     """
     Generates AI metadata and uploads a Short to YouTube.
     Saves upload status to SQLite.
@@ -84,7 +91,11 @@ def upload_short(video_id: str, local_path: str, creator: str, original_caption:
         return None
         
     # Generate metadata (Gemini or Template)
-    metadata = generate_shorts_metadata(creator, original_caption)
+    if use_ai:
+        metadata = generate_shorts_metadata(creator, original_caption)
+    else:
+        from .metadata_generator import generate_metadata_fallback
+        metadata = generate_metadata_fallback(creator, original_caption)
     title = metadata["title"]
     description = metadata["description"]
     tags_str = metadata["tags"]
@@ -93,7 +104,7 @@ def upload_short(video_id: str, local_path: str, creator: str, original_caption:
     settings = load_settings()
     yt_settings = settings.get("youtube", {})
     category_id = yt_settings.get("category_id", "24")
-    privacy = yt_settings.get("privacy_status", "public")
+    privacy = privacy_status or yt_settings.get("privacy_status", "public")
     
     body = {
         "snippet": {

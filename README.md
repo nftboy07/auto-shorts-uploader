@@ -6,6 +6,31 @@ An autonomous Python system designed to run 24/7, monitor Instagram accounts (so
 
 ---
 
+## Quick Start (Simple 1-Command CLI)
+
+If you just want to download Reels from an Instagram username (or a single Reel URL) and upload them to YouTube Shorts in one command, use `shorts.py`:
+
+```bash
+# 1. Install dependencies
+pip install -r requirements.txt
+
+# 2. Authorize your YouTube channel once (requires config/client_secrets.json)
+python3 auth_youtube.py
+
+# 3. Download recent Reels from a username and upload as YouTube Shorts
+python3 shorts.py @username --limit 5
+```
+
+Useful options:
+- `python3 shorts.py @username --dry-run` — download & preview generated titles/tags without uploading
+- `python3 shorts.py @username --download-only` — only download (and trim to ≤60s) into `downloads/`
+- `python3 shorts.py @username --privacy unlisted` — upload as `public`, `unlisted`, or `private`
+- `python3 shorts.py https://www.instagram.com/reel/CODE/` — download & upload a single Reel URL
+
+> **Note on Instagram access:** Public profiles work anonymously via `instaloader` when Instagram allows it. If Instagram blocks unauthenticated requests, export your Instagram cookies to `config/instagram_cookies.txt` (or pass `--cookies path/to/cookies.txt`).
+
+---
+
 ## Folder Structure
 
 ```
