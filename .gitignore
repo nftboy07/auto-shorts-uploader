@@ -19,6 +19,9 @@ config/client_secrets.json
 config/youtube_credentials.json
 config/session_*
 config/instaloader_session_*
+config/instagram_cookies.txt
+config/temp_cookies_upload.txt
+config/xray_config.json
 
 # IDEs and system files
 .idea/
