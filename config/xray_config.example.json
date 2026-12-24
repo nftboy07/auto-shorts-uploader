@@ -1,0 +1,55 @@
+{
+    "inbounds": [
+        {
+            "listen": "0.0.0.0",
+            "port": 1080,
+            "protocol": "socks",
+            "settings": {
+                "auth": "noauth",
+                "udp": true
+            }
+        },
+        {
+            "listen": "0.0.0.0",
+            "port": 1081,
+            "protocol": "http",
+            "settings": {
+                "allowRedirect": true
+            }
+        }
+    ],
+    "log": {
+        "loglevel": "warning"
+    },
+    "outbounds": [
+        {
+            "protocol": "vless",
+            "settings": {
+                "vnext": [
+                    {
+                        "address": "YOUR_PROXY_HOSTNAME",
+                        "port": 443,
+                        "users": [
+                            {
+                                "encryption": "none",
+                                "id": "YOUR_PROXY_UUID",
+                                "level": 0
+                            }
+                        ]
+                    }
+                ]
+            },
+            "streamSettings": {
+                "network": "ws",
+                "security": "tls",
+                "tlsSettings": {
+                    "allowInsecure": false,
+                    "serverName": "YOUR_PROXY_HOSTNAME"
+                },
+                "wsSettings": {
+                    "path": "/"
+                }
+            }
+        }
+    ]
+}
